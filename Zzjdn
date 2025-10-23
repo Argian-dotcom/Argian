@@ -1,0 +1,346 @@
+-- Live Detection Console (final) - Studio-safe LocalScript
+-- Paste as LocalScript into StarterPlayerScripts
+-- Uses englishLabel matching and shows Join button in log entries.
+
+local Players = game:GetService("Players")
+local TeleportService = game:GetService("TeleportService")
+local HttpService = game:GetService("HttpService")
+local player = Players.LocalPlayer
+local playerGui = player:WaitForChild("PlayerGui")
+local workspace = workspace
+
+-- CONFIG
+local REFRESH_INTERVAL = 1 -- seconds
+local GUI_TITLE = "Server Hop & Joiner"
+local MAX_LOG_ITEMS = 200
+
+-- ======== JSON reference (from your provided list)
+-- I included sample placeId/jobId for a couple entries so you can test Join.
+local referenceJson = [[
+[
+{"id":1001,"name":"Extinct_Matteo","englishLabel":"Extinct Matteo","severity":"unknown","placeId":12345678,"jobId":"job-aaa"},
+{"id":1002,"name":"Los_Chicleteiras","englishLabel":"Los Chicleteiras","severity":"unknown"},
+{"id":1003,"name":"Tacorita_Bicicleta","englishLabel":"Tacorita Bicicleta","severity":"unknown"},
+{"id":1004,"name":"Quesadilla_Crocodila","englishLabel":"Quesadilla Crocodila","severity":"unknown"},
+{"id":1005,"name":"67","englishLabel":"67","severity":"unknown"},
+{"id":1006,"name":"Las_Sis","englishLabel":"Las Sis","severity":"unknown"},
+{"id":1007,"name":"Celularcini_Viciosini","englishLabel":"Celularcini Viciosini","severity":"unknown"},
+{"id":1008,"name":"La_Extinct_Grande","englishLabel":"La Extinct Grande","severity":"unknown"},
+{"id":1009,"name":"Los_Bros","englishLabel":"Los Bros","severity":"unknown"},
+{"id":1010,"name":"Tralaledon","englishLabel":"Tralaledon","severity":"unknown"},
+{"id":1011,"name":"La_Karkerkar_Combinasion","englishLabel":"La Karkerkar Combinasion","severity":"unknown"},
+{"id":1012,"name":"La_Sahur_Combinasion","englishLabel":"La Sahur Combinasion","severity":"unknown"},
+{"id":1013,"name":"Fragola_La_La_La","englishLabel":"Fragola La La La","severity":"unknown"},
+{"id":1014,"name":"Strawberry_Elephant","englishLabel":"Strawberry Elephant","severity":"unknown"},
+{"id":1015,"name":"Ketchuru_and_Musturu","englishLabel":"Ketchuru and Musturu","severity":"unknown"},
+{"id":1016,"name":"Garama_And_Madundung","englishLabel":"Garama And Madundung","severity":"unknown"},
+{"id":1017,"name":"Los_Hotspotsitos","englishLabel":"Los Hotspotsitos","severity":"unknown"},
+{"id":1018,"name":"Esok_Sekolah","englishLabel":"Esok Sekolah","severity":"unknown"},
+{"id":1019,"name":"Nooo_My_Hotspot","englishLabel":"Nooo My Hotspot","severity":"unknown"},
+{"id":1020,"name":"Job_Job_Job_Sahur","englishLabel":"Job Job Job Sahur","severity":"unknown"},
+{"id":1021,"name":"Karkerkar_Kurkur","englishLabel":"Karkerkar Kurkur","severity":"unknown"},
+{"id":1022,"name":"Bombardini_Tortinii","englishLabel":"Bombardini Tortinii","severity":"unknown"},
+{"id":1023,"name":"Los_Orcalitos","englishLabel":"Los Orcalitos","severity":"unknown"},
+{"id":1024,"name":"Los_tungtungtungcitos","englishLabel":"Los tungtungtungcitos","severity":"unknown"},
+{"id":1025,"name":"Urubini_Flamenguini","englishLabel":"Urubini Flamenguini","severity":"unknown"},
+{"id":1026,"name":"Trippi_Troppi_Troppa_Trippa","englishLabel":"Trippi Troppi Troppa Trippa","severity":"unknown"},
+{"id":1027,"name":"Bulbito_Bandito_Traktorito","englishLabel":"Bulbito Bandito Traktorito","severity":"unknown"},
+{"id":1028,"name":"Tukanno_Bananno","englishLabel":"Tukanno Bananno","severity":"unknown"},
+{"id":1029,"name":"Tipi_Topi_Taco","englishLabel":"Tipi Topi Taco","severity":"unknown"},
+{"id":1030,"name":"Tralalita_tralala","englishLabel":"Tralalita tralala","severity":"unknown"},
+{"id":1031,"name":"Brainrot_God_Lucky_Block","englishLabel":"Brainrot God Lucky Block","severity":"unknown"},
+{"id":1032,"name":"Secret_LuckyBlockL","englishLabel":"Secret LuckyBlockL","severity":"unknown"},
+{"id":1033,"name":"La_Grande_Combinasion","englishLabel":"La Grande Combinasion","severity":"unknown"},
+{"id":1034,"name":"Las_Combinasionas","englishLabel":"Las Combinasionas","severity":"unknown"}
+]
+]]
+-- =======================================================================
+
+-- decode reference safely
+local function safeDecode(js)
+local ok, res = pcall(function() return HttpService:JSONDecode(js) end)
+if ok and type(res) == "table" then return res end
+return {}
+end
+local reference = safeDecode(referenceJson)
+
+-- remove previous GUI if exists (friendly)
+pcall(function()
+local old = playerGui:FindFirstChild("LiveDetectionConsole")
+if old then old:Destroy() end
+end)
+
+-- ---------- UI (keeps look similar to yours) ----------
+local screenGui = Instance.new("ScreenGui")
+screenGui.Name = "LiveDetectionConsole"
+screenGui.ResetOnSpawn = false
+screenGui.Parent = playerGui
+
+local toggle = Instance.new("TextButton")
+toggle.Name = "ToggleBox"
+toggle.Size = UDim2.new(0, 56, 0, 56)
+toggle.Position = UDim2.new(1, -80, 0, 120)
+toggle.AnchorPoint = Vector2.new(1, 0)
+toggle.BackgroundColor3 = Color3.fromRGB(18,18,18)
+toggle.BorderSizePixel = 0
+toggle.Text = "DET"
+toggle.TextColor3 = Color3.fromRGB(230,230,230)
+toggle.Font = Enum.Font.SourceSansBold
+toggle.TextScaled = true
+toggle.Parent = screenGui
+toggle.Active = true
+toggle.Draggable = true
+
+local main = Instance.new("Frame")
+main.Name = "MainPanel"
+main.Size = UDim2.new(0, 520, 0, 420)
+main.Position = UDim2.new(1, -560, 0, 80)
+main.AnchorPoint = Vector2.new(1, 0)
+main.BackgroundColor3 = Color3.fromRGB(28,28,30)
+main.BorderSizePixel = 0
+main.Visible = false
+main.Parent = screenGui
+main.ClipsDescendants = true
+main.Active = true
+main.Draggable = true
+local uicorner = Instance.new("UICorner", main); uicorner.CornerRadius = UDim.new(0,10)
+
+-- top: title + status
+local topFrame = Instance.new("Frame", main)
+topFrame.Size = UDim2.new(1, -24, 0, 60)
+topFrame.Position = UDim2.new(0, 12, 0, 12)
+topFrame.BackgroundTransparency = 1
+
+local title = Instance.new("TextLabel", topFrame)
+title.Size = UDim2.new(0.6, 0, 1, 0)
+title.Position = UDim2.new(0, 0, 0, 0)
+title.BackgroundTransparency = 1
+title.Text = GUI_TITLE
+title.TextXAlignment = Enum.TextXAlignment.Left
+title.TextColor3 = Color3.fromRGB(230,230,230)
+title.Font = Enum.Font.SourceSansBold
+title.TextScaled = true
+
+local closeBtn = Instance.new("TextButton", topFrame)
+closeBtn.Size = UDim2.new(0, 36, 0, 28)
+closeBtn.Position = UDim2.new(1, -44, 0.12, 0)
+closeBtn.AnchorPoint = Vector2.new(0, 0)
+closeBtn.Text = "X"
+closeBtn.Font = Enum.Font.SourceSansBold
+closeBtn.TextScaled = true
+closeBtn.BackgroundColor3 = Color3.fromRGB(80,80,80)
+closeBtn.TextColor3 = Color3.fromRGB(255,255,255)
+
+local statusLabel = Instance.new("TextLabel", topFrame)
+statusLabel.Size = UDim2.new(1, 0, 0, 18)
+statusLabel.Position = UDim2.new(0, 0, 1, -20)
+statusLabel.BackgroundTransparency = 1
+statusLabel.Text = ""
+statusLabel.TextColor3 = Color3.fromRGB(200,200,140)
+statusLabel.Font = Enum.Font.SourceSans
+statusLabel.TextXAlignment = Enum.TextXAlignment.Left
+
+-- log area
+local logFrame = Instance.new("Frame", main)
+logFrame.Position = UDim2.new(0,12,0,72)
+logFrame.Size = UDim2.new(1, -24, 1, -84)
+logFrame.BackgroundTransparency = 1
+
+local scroll = Instance.new("ScrollingFrame", logFrame)
+scroll.Name = "LogScroll"
+scroll.Size = UDim2.new(1, 0, 1, 0)
+scroll.CanvasSize = UDim2.new(0,0,0,0)
+scroll.BackgroundTransparency = 1
+scroll.ScrollBarThickness = 8
+scroll.Parent = logFrame
+
+local uilist = Instance.new("UIListLayout", scroll)
+uilist.SortOrder = Enum.SortOrder.LayoutOrder
+uilist.Padding = UDim.new(0,6)
+
+local logItems = {}
+
+-- helpers
+local function nowTimeStr() return os.date("%H:%M:%S") end
+local function tempMessage(text, duration)
+duration = duration or 2.5
+statusLabel.Text = tostring(text)
+task.delay(duration, function()
+pcall(function() statusLabel.Text = "" end)
+end)
+end
+
+-- create log item (English messages) with Join
+local function createLogLine(text, isDetected, payload)
+local frame = Instance.new("Frame", scroll)
+frame.Size = UDim2.new(1, -12, 0, 48)
+frame.BackgroundColor3 = Color3.fromRGB(34,34,36)
+frame.BorderSizePixel = 0
+frame.LayoutOrder = #logItems + 1
+local corner = Instance.new("UICorner", frame); corner.CornerRadius = UDim.new(0,6)
+
+local leftBar = Instance.new("Frame", frame)  
+leftBar.Size = UDim2.new(0,6,1,0)  
+leftBar.Position = UDim2.new(0,0,0,0)  
+leftBar.BorderSizePixel = 0  
+leftBar.BackgroundColor3 = isDetected and Color3.fromRGB(80,200,120) or Color3.fromRGB(200,80,80)  
+
+local label = Instance.new("TextLabel", frame)  
+label.Size = UDim2.new(0.72, -12, 1, 0)  
+label.Position = UDim2.new(0, 12, 0, 0)  
+label.BackgroundTransparency = 1  
+label.Font = Enum.Font.SourceSans  
+label.TextXAlignment = Enum.TextXAlignment.Left  
+label.TextWrapped = true  
+label.TextColor3 = Color3.fromRGB(230,230,230)  
+label.Text = text  
+
+local joinBtn = Instance.new("TextButton", frame)  
+joinBtn.Size = UDim2.new(0, 84, 0, 28)  
+joinBtn.Position = UDim2.new(1, -96, 0.5, -14)  
+joinBtn.AnchorPoint = Vector2.new(0,0.5)  
+joinBtn.Text = "Join"  
+joinBtn.Font = Enum.Font.SourceSansBold  
+joinBtn.TextScaled = true  
+joinBtn.BackgroundColor3 = Color3.fromRGB(70,160,255)  
+joinBtn.TextColor3 = Color3.fromRGB(255,255,255)  
+
+joinBtn.MouseButton1Click:Connect(function()  
+    if not payload or (not payload.placeId and not payload.jobId) then  
+        tempMessage("No server info for this detection.", 2.5)  
+        return  
+    end  
+    local placeId = tonumber(payload.placeId) or payload.placeId  
+    local jobId = tostring(payload.jobId)  
+    if not placeId or jobId == "" then  
+        tempMessage("No server info for this detection.", 2.5)  
+        return  
+    end  
+    local ok, err = pcall(function()  
+        TeleportService:TeleportToPlaceInstance(tonumber(placeId) or placeId, jobId, player)  
+    end)  
+    if not ok then  
+        tempMessage("Teleport failed.", 3)  
+        warn("Teleport failed:", err)  
+    end  
+end)  
+
+table.insert(logItems, frame)  
+scroll.CanvasSize = UDim2.new(0,0,0, uilist.AbsoluteContentSize.Y + 12)  
+if #logItems > MAX_LOG_ITEMS then  
+    local old = table.remove(logItems, 1)  
+    if old and old.Parent then old:Destroy() end  
+end  
+return frame
+
+end
+
+-- normalization and matching functions
+local function normalize(s)
+if not s then return "", "" end
+s = tostring(s):lower()
+s = s:gsub("[^%w_%s]", " ")
+s = s:gsub("%s+", " ")
+s = s:match("^%s*(.-)%s*$") or s
+local underscored = s:gsub("%s+", "_")
+return s, underscored
+end
+
+local function containsNormalized(hay, needle)
+if not hay or not needle then return false end
+local h, hu = normalize(hay)
+local n, nu = normalize(needle)
+if h:find(n, 1, true) then return true end
+if hu:find(nu, 1, true) then return true end
+return false
+end
+
+local function instanceHasTarget(inst, target)
+if containsNormalized(inst.Name, target) then return true end
+local humanoid = inst:FindFirstChildOfClass("Humanoid")
+if humanoid and humanoid.DisplayName and containsNormalized(humanoid.DisplayName, target) then
+return true
+end
+for _, d in ipairs(inst:GetDescendants()) do
+if d:IsA("TextLabel") or d:IsA("TextBox") or d:IsA("TextButton") then
+local ok, txt = pcall(function() return tostring(d.Text) end)
+if ok and txt and containsNormalized(txt, target) then
+return true
+end
+elseif d:IsA("BillboardGui") then
+for _, sub in ipairs(d:GetDescendants()) do
+if sub:IsA("TextLabel") or sub:IsA("TextBox") or sub:IsA("TextButton") then
+local ok, txt = pcall(function() return tostring(sub.Text) end)
+if ok and txt and containsNormalized(txt, target) then
+return true
+end
+end
+end
+end
+end
+return false
+end
+
+local function findMatchingRoot(target)
+for _, obj in ipairs(workspace:GetDescendants()) do
+if obj:IsA("Model") or obj:IsA("BasePart") or obj:IsA("Folder") or obj:IsA("Tool") then
+local ok, matched = pcall(instanceHasTarget, obj, target)
+if ok and matched then
+local anc = obj:FindFirstAncestorWhichIsA("Model")
+return anc or obj
+end
+end
+end
+return nil
+end
+
+-- detector using englishLabel
+local function startDetector(refs)
+local keyMap = {}
+for _, r in ipairs(refs) do
+local label = r.englishLabel or r.name
+if label then
+local _, key = normalize(label)
+keyMap[key] = r
+end
+end
+
+local active = {}  
+
+task.spawn(function()  
+    task.wait(1)  
+    while true do  
+        for key, ref in pairs(keyMap) do  
+            local label = ref.englishLabel or ref.name  
+            local found = findMatchingRoot(label)  
+            local wasActive = active[key] ~= nil  
+
+            if found and not wasActive then  
+                active[key] = { found = found, lastSeen = os.time(), ref = ref }  
+                local text = string.format("[%s] 🟢 Detected: %s", nowTimeStr(), label)  
+                createLogLine(text, true, ref)  
+                print("[Detector] Detected:", label, "->", (found.GetFullName and found:GetFullName() or tostring(found)))  
+            elseif not found and wasActive then  
+                active[key] = nil  
+                local text = string.format("[%s] 🔴 Lost: %s", nowTimeStr(), label)  
+                createLogLine(text, false, ref)  
+                print("[Detector] Lost:", label)  
+            elseif found and wasActive then  
+                active[key].lastSeen = os.time()  
+            end  
+        end  
+        task.wait(REFRESH_INTERVAL)  
+    end  
+end)
+
+end
+
+-- start
+startDetector(reference)
+
+-- toggle & close behavior (same as original)
+toggle.MouseButton1Click:Connect(function() main.Visible = not main.Visible end)
+closeBtn.MouseButton1Click:Connect(function() main.Visible = false end)
+
+print("[Detection UI] Started (Studio-safe).")
+
